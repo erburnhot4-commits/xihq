@@ -18,7 +18,7 @@ local M = {
     on = false,
     MAX_SECONDS = 120,
     DEFAULT_SECONDS = 20,
-    TOP = 6,          -- parts in the chat summary
+    TOP = 15,          -- parts in the chat summary
 };
 
 local ffi = require('ffi');
