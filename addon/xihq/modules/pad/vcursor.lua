@@ -10,6 +10,7 @@
 --]]
 
 local ffi = require('ffi');
+local platform = require('lib.platform');
 
 local M = { on = false };
 
@@ -60,6 +61,27 @@ M.sys = {
     end,
     say = function () end,
 };
+
+if platform.xiAnything then
+    -- No OS cursor to move there (SetCursorPos/mouse_event don't exist): feed ImGui's own mouse
+    -- instead. XIHQ's windows and arrow read ImGui's mouse, so the pad cursor works the same over
+    -- them; clicks land in ImGui only, not on the game world behind.
+    local imgui = require('imgui');
+    local function io() return imgui.GetIO(); end
+    M.sys.getPos = function ()
+        local p = imgui.GetMousePos();
+        if p and p.x and p.x > -10000 then return p.x, p.y; end
+        local d = io().DisplaySize;
+        return d.x / 2, d.y / 2;
+    end;
+    M.sys.setPos = function (x, y) io():AddMousePosEvent(x, y); end;
+    M.sys.area = function ()
+        local d = io().DisplaySize;
+        return 0, 0, d.x, d.y;
+    end;
+    M.sys.button = function (which, down) io():AddMouseButtonEvent(which == 'right' and 1 or 0, down); end;
+    M.sys.front = function () return true; end;
+end
 
 local pos, lastT;
 local held = {};   -- 'left' / 'right' -> true while the pad holds it down
