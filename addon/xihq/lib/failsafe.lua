@@ -32,6 +32,7 @@ local M = {
 
 local stack, depth = {}, 0
 local raw = pcall;
+M.raw = raw;   -- the stock pcall (once installed: what the global was)
 
 local function popped(d, ...)
     depth = d - 1;
@@ -84,7 +85,10 @@ function M.pcall(f, ...)
         if okE then return timed(d, f, perf, M.mem, t0, k0, raw(f, ...)); end
     end
     local mem = M.mem;
-    if mem and not (require('lib.platform').xiAnything and d > 1) then
+    -- (M.heapDepth: only the calls this deep or less ask for the heap's size. collectgarbage is not something
+    -- LuaJIT compiles, so two of its calls around every one of a frame's thousand pcalls cost far more than they
+    -- tell: set by xihq.lua on XI on Anything, where the phone feels it; nil: every call, as on Windows.)
+    if mem and (not M.heapDepth or d <= M.heapDepth) then
         return measured(d, f, mem, heap(mem), raw(f, ...));
     end
     return popped(d, raw(f, ...));
@@ -93,7 +97,7 @@ end
 ---Every pcall XIHQ makes goes through M.pcall from here on (env: the table holding pcall, _G by default).
 function M.install(env)
     env = env or _G;
-    if env.pcall ~= M.pcall then raw = env.pcall; env.pcall = M.pcall; end
+    if env.pcall ~= M.pcall then raw = env.pcall; M.raw = raw; env.pcall = M.pcall; end
 end
 
 ---Where a function is: file:line.

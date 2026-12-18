@@ -63,6 +63,9 @@ local L = {
     b = {}, ax = {}, prev = {},
     downAt = {}, used = {},
     keys = {},    -- dik -> true: keys held for the game this frame (context game)
+    trans = {},   -- the XInput pad's last presses / releases { t, name, down, used }
+    xb = { map = {}, passed = {}, n = 0, blocked = 0, unknown = 0, learned = 0, hyp = { index = 0, mask = 0 }, last = nil },
+    dh = { map = {}, passed = {}, n = 0, blocked = 0, learned = 0, last = nil },
 };
 M.L = L;
 
@@ -72,7 +75,19 @@ local function log(...) if debug.on then debug.log(...); end end
 
 ---The pad the game reads by XInput, polled (b, ax from input.fromXInput).
 function M.fromXInput(b, ax)
-    L.xi = { b = b, ax = ax, t = M.sys.now() };
+    local now = M.sys.now();
+    -- what just went down / up (read by learn(): the host's own button events are matched to these)
+    local prev = L.xi and L.xi.b or nil;
+    for _, n in ipairs(input.BUTTONS) do
+        local was, is = prev and prev[n] == true or false, b[n] == true;
+        if was ~= is then
+            local t = L.trans;
+            t[#t + 1] = { t = now, name = n, down = is, used = false };
+            if is then M.presses = (M.presses or 0) + 1; end
+            if #t > 12 then table.remove(t, 1); end
+        end
+    end
+    L.xi = { b = b, ax = ax, t = now };
     M.xiPolls = (M.xiPolls or 0) + 1;
 end
 
@@ -220,13 +235,131 @@ function M.xinput_state(e)
     end);
 end
 
+
+-- ---------------------------------------------------------------- the host's button events (XI on Anything)
+-- XI on Anything gives xinput_state no state_modified: nothing written there reaches the game. What it does let a
+-- add-on do is block a button as the game reads it (xinput_button / dinput_button, e.blocked). Its button numbers
+-- aren't known here (the host's own, not Ashita's), so each is matched to the press XIHQ saw in the pad's state a
+-- moment before it (L.trans): learned once, used after. Until then a guess (the XInput bit's number, or its mask).
+M.hostBlocks = require('lib.platform').xiAnything == true;
+M.LEARN_WINDOW = 0.35;   -- seconds a press seen in the pad's state can still be matched to the host's event
+
+local XB_INDEX, XB_MASK = {}, {};
+for name, mask in pairs(input.XI_MASK) do
+    XB_MASK[mask] = name;
+    for i = 0, 15 do if mask == bit.lshift(1, i) then XB_INDEX[i] = name; end end
+end
+
+---The unused press (down) or release of the pad's state in the last moment: of one of names (a set), the newest;
+---with names nil, of any button, only when it is the one (unique).
+local function recent(names, down)
+    local now = M.sys.now();
+    local found, n = nil, 0;
+    for i = #L.trans, 1, -1 do
+        local t = L.trans[i];
+        if now - t.t > M.LEARN_WINDOW then break; end
+        if not t.used and t.down == down and (names == nil or names[t.name]) then
+            n = n + 1;
+            if not found then found = t; end
+        end
+    end
+    if names == nil and n ~= 1 then return nil; end
+    return found;
+end
+
+---Which button the host's XInput event number is: learned, matched to a press just seen, or guessed (nil: unknown).
+function M.xbName(id, down)
+    local st = L.xb;
+    local known = st.map[id];
+    if known then return known; end
+    local cands, how = {}, {};
+    local ni, nm = XB_INDEX[id], XB_MASK[id];
+    if ni then cands[ni] = true; how[ni] = 'index'; end
+    if nm then cands[nm] = true; how[nm] = how[nm] or 'mask'; end
+    local tr = next(cands) and recent(cands, down) or nil;
+    local viaGuess = tr ~= nil;
+    if not tr then tr = recent(nil, down); end      -- no match among the guesses: the one press that did happen
+    if tr then
+        tr.used = true;
+        st.map[id] = tr.name;
+        st.learned = st.learned + 1;
+        if viaGuess and how[tr.name] then st.hyp[how[tr.name]] = st.hyp[how[tr.name]] + 1; end
+        return tr.name;
+    end
+    if not next(cands) then return nil; end
+    -- nothing to match yet: the guess that has held so far (the bit's number by default)
+    if st.hyp.mask > st.hyp.index then return nm or ni; end
+    return ni or nm;
+end
+
+---xinput_button: one button of the pad as the game reads it. True when the game isn't to see it.
+function M.xinput_button(e)
+    local st = L.xb;
+    local id, v = tonumber(e.button), tonumber(e.state);
+    if not id then return false; end
+    st.n, st.last = st.n + 1, id;
+    local down = (v or 0) ~= 0;
+    local name = M.xbName(id, down);
+    if not name then st.unknown = st.unknown + 1; return false; end
+    local hide = M.hidden();
+    local take = hide[name] == true;
+    if not down and st.passed[name] then take = false; end   -- a press the game saw gets its release
+    st.passed[name] = (not take and down) or nil;
+    if take then st.blocked = st.blocked + 1; end
+    return take;
+end
+
+---The host's DirectInput button offset as a button: learned from the pad's state like the XInput ones, else the profile's.
+local function diName(ofs, value, profileName)
+    local dh = L.dh;
+    local known = dh.map[ofs];
+    if known then return known; end
+    local down = (tonumber(value) or 0) >= 0x80;
+    local tr = recent(nil, down);
+    if tr then
+        tr.used = true;
+        dh.map[ofs] = tr.name;
+        dh.learned = dh.learned + 1;
+        return tr.name;
+    end
+    return profileName;
+end
+
+---True when the pad is used but the host never told XIHQ of a button the game read (no xinput_button, no
+---dinput_button): XIHQ can't take buttons from the game here, so the game's own menus must not be left hidden
+---(Start would open one nobody sees; modules/ui nativeHidden gives them back).
+function M.cantTake()
+    return M.hostBlocks == true and (M.presses or 0) >= 4 and L.xb.n == 0 and L.dh.n == 0;
+end
+
+---One line for /xihq diag: whether the pad is seen, and whether its buttons can be taken from the game.
+function M.diag()
+    local x, d = L.xb, L.dh;
+    local function mapStr(m)
+        local t = {};
+        for id, name in pairs(m) do t[#t + 1] = tostring(id) .. '=' .. name; end
+        table.sort(t);
+        return #t > 0 and table.concat(t, ',') or '-';
+    end
+    return ('pad: on %s ctx %s via %s enabled %s | xinput_button n %d blocked %d unknown %d last %s learned [%s] | dinput_button n %d blocked %d learned [%s] | state polls %d presses %d cantTake %s'):format(
+        tostring(M.on), tostring(M.context), tostring(M.seenVia),
+        tostring(not (M.S and rawget(M.S, 'enabled') == false)),
+        x.n, x.blocked, x.unknown, tostring(x.last), mapStr(x.map),
+        d.n, d.blocked, mapStr(d.map), M.xiPolls or 0, M.presses or 0, tostring(M.cantTake()));
+end
+
 ---dinput_button: one field of a DirectInput pad. True when the game isn't to see it.
 function M.dinput_button(e)
     local ofs, value = tonumber(e.button), tonumber(e.state);
     if not ofs then return false; end
-    if L.xi and M.sys.now() - L.xi.t < M.DI_AFTER_XI then return false; end   -- an XInput pad: read there
+    if not M.hostBlocks and L.xi and M.sys.now() - L.xi.t < M.DI_AFTER_XI then return false; end   -- an XInput pad: read there
     local what = M.fromDInput(ofs, value);
     if not what then return false; end
+    if M.hostBlocks then
+        L.dh.n, L.dh.last = L.dh.n + 1, ofs;
+        -- the host's own numbering: matched to what the pad's state showed (buttons only; the hat and sticks as read)
+        if ofs ~= input.DI_POV and not input.DI_AXIS[ofs] then what = diName(ofs, value, what) or what; end
+    end
     local hide, sticks, right = M.hidden();
     local isAxis = input.IS_AXIS[what];
     local passed = L.di.passed;
@@ -263,13 +396,14 @@ function M.dinput_button(e)
             return false;
         end
     end
+    if take == true and M.hostBlocks then L.dh.blocked = L.dh.blocked + 1; end
     return take == true;
 end
 
 ---dinput_state: the pad's whole state as the game polls it; its hat (the D-pad) centred while XIHQ takes it.
 function M.dinput_state(e)
     if not M.on then return; end
-    if L.xi and M.sys.now() - L.xi.t < M.DI_AFTER_XI then return; end
+    if not M.hostBlocks and L.xi and M.sys.now() - L.xi.t < M.DI_AFTER_XI then return; end
     local hide = M.hidden();
     if hide.up then
         if hide.left then pcall(function () e.pov = -1; end);

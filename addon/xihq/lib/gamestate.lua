@@ -4,17 +4,6 @@
 --]]
 
 local M = {};
-local xiHost = require('lib.platform').xiAnything;
-local cache16 = {};
-local function cached(key, fn)
-    if not xiHost then return fn(); end
-    local now = os.clock();
-    local c = cache16[key];
-    if c and now - c.at < 0.016 then return c.v; end
-    local v = fn();
-    cache16[key] = { at = now, v = v };
-    return v;
-end
 
 local pGameMenu        = ashita.memory.find('FFXiMain.dll', 0, '8B480C85C974??8B510885D274??3B05', 16, 0);
 local pEventSystem     = ashita.memory.find('FFXiMain.dll', 0, 'A0????????84C0741AA1????????85C0741166A1????????663B05????????0F94C0C3', 0, 0);
@@ -52,8 +41,7 @@ end
 
 ---The menu with the focus as XIHQ treats it: '' for one it holds hidden (its window takes the keys and mouse:
 ---the cursor, the chat line's keys); the game's name otherwise. rawMenu: the game's, whatever holds it.
-function M.menu() return cached('menu', M.menuRaw); end
-function M.menuRaw()
+function M.menu()
     local name = M.rawMenu();
     if name ~= '' then
         local ok, held = pcall(M.heldByXihq, name);
@@ -121,8 +109,7 @@ function M.noMenu(name)
 end
 
 ---True while an event (NPC talk, cutscene) runs.
-function M.event() return cached('event', M.eventRaw); end
-function M.eventRaw()
+function M.event()
     if pEventSystem == 0 then return false; end
     local p = ashita.memory.read_uint32(pEventSystem + 1);
     return p ~= 0 and ashita.memory.read_uint8(p) == 1;
@@ -142,8 +129,7 @@ function M.inWorld()
 end
 
 ---True once a character is in the world, in a game session (lib/session: logged in, the server talking).
-function M.loggedIn() return cached('loggedIn', M.loggedInRaw); end
-function M.loggedInRaw()
+function M.loggedIn()
     if not M.inWorld() then return false; end
     local ok, on = pcall(function () return require('lib.session').active(); end);
     return not ok or on == true;
@@ -153,6 +139,26 @@ end
 function M.playerName()
     local party = AshitaCore:GetMemoryManager():GetParty();
     return (party and party:GetMemberName(0)) or '';
+end
+
+-- XI on Anything: the menu with the focus, the event flag and the login state are read once a frame, not on every
+-- ask (menu() was three guest-memory reads, a string read and its clean-up, asked some 15 times a frame; the
+-- login state 10). They change at most once between two frames; a caller that wants the live value passes a
+-- name (menu(name)) or calls M.rawMenu().
+M.frameNo = 0;
+function M.newFrame() M.frameNo = M.frameNo + 1; end
+if require('lib.platform').xiAnything then
+    local function perFrame(fn)
+        local at, val = -1, nil;
+        return function (...)
+            if select('#', ...) > 0 then return fn(...); end
+            if at == M.frameNo then return val; end
+            val = fn();
+            at = M.frameNo;
+            return val;
+        end
+    end
+    M.menu, M.event, M.loggedIn = perFrame(M.menu), perFrame(M.event), perFrame(M.loggedIn);
 end
 
 return M;

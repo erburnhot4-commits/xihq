@@ -22,7 +22,8 @@
 
 local imgui = require('imgui');
 
-local M = { stack = {}, n = 0, problems = {}, recovered = {}, seen = {}, installed = false, real = {} };
+local M = { stack = {}, n = 0, counts = { color = 0, var = 0, font = 0 },
+    problems = {}, recovered = {}, seen = {}, installed = false, real = {} };
 
 -- push / pop pairs: the kind each one keeps on the stack
 local PUSH = { PushStyleColor = 'color', PushStyleVar = 'var', PushID = 'id', PushItemWidth = 'width', PushFont = 'font',
@@ -70,24 +71,32 @@ function M.mend(why)
     local fresh = {};
     for i, k in ipairs(keys) do fresh[i] = M.stack[k]; end
     M.stack, M.n = fresh, #keys;
+    M.counts = { color = 0, var = 0, font = 0 };
+    for i = 1, M.n do
+        local kind = fresh[i].kind;
+        if M.counts[kind] ~= nil then M.counts[kind] = M.counts[kind] + 1; end
+    end
     M.gap = false;
     problem('the guard\'s own list was out of order (' .. tostring(why or 'a gap') .. '): mended');
 end
 
 -- whether the stack is as its count says (1..n all there, nothing past n)
-local xiHost = require('lib.platform').xiAnything;
 local function whole()
+    -- The stack is private to this guard. Check its bounds in O(1) on every wrapped ImGui call;
+    -- a complete scan still runs at frame boundaries, restores, and whenever a gap is detected.
     local n = M.n;
-    if type(n) ~= 'number' or type(M.stack) ~= 'table' then return false; end
-    -- On XI on Anything this ran per wrapped Push/Pop/Begin/End (500-1500x/frame) scanning the
-    -- whole stack: O(1) there, the full scan only when a gap was actually seen (at() sets M.gap).
-    if xiHost and not M.gap then return M.stack[n + 1] == nil; end
+    return not M.gap and type(n) == 'number' and n >= 0 and M.stack[n + 1] == nil;
+end
+
+local function auditWhole()
+    local n = M.n;
+    if type(n) ~= 'number' or n < 0 or type(M.stack) ~= 'table' then return false; end
     for i = 1, n do if type(M.stack[i]) ~= 'table' then return false; end end
     return M.stack[n + 1] == nil;
 end
 
 local function check(why)
-    if M.gap or not whole() then
+    if M.gap or not auditWhole() then   -- full scan at frame boundaries/restores (android11), O(1) elsewhere
         if type(M.stack) ~= 'table' then M.stack = {}; end
         M.mend(why);
     end
@@ -97,6 +106,7 @@ local function add(e)
     local n = M.n + 1;
     M.stack[n] = e;
     M.n = n;
+    if M.counts[e.kind] ~= nil then M.counts[e.kind] = M.counts[e.kind] + 1; end
 end
 
 local function removeAt(i)
@@ -106,6 +116,7 @@ local function removeAt(i)
     for k = i, n - 1 do M.stack[k] = M.stack[k + 1]; end
     M.stack[n] = nil;
     M.n = n - 1;
+    if e and M.counts[e.kind] ~= nil then M.counts[e.kind] = math.max(0, M.counts[e.kind] - 1); end
     return e;
 end
 
@@ -138,12 +149,14 @@ end
 local GLOBAL = { color = true, var = true, font = true };
 
 local function count(kind)
-    local n = 0;
+    local n = M.counts[kind];
+    if n ~= nil then return n; end
+    local total = 0;
     for i = 1, M.n do
         local e = at(i);
-        if e and e.kind == kind then n = n + 1; end
+        if e and e.kind == kind then total = total + 1; end
     end
-    return n;
+    return total;
 end
 
 -- ---------------------------------------------------------------- closing
@@ -279,7 +292,8 @@ local function popPlan(name, kind, n)
     if (kind == 'color' or kind == 'var') and type(n) == 'number' then want = n; end
     local done = 0;
     for _ = 1, want do
-        local i = find(kind);
+        local top = M.n > 0 and M.stack[M.n] or nil;
+        local i = (top and top.kind == kind) and M.n or find(kind);
         if not i then break; end
         reuse(removeAt(i));
         done = done + 1;
@@ -409,12 +423,14 @@ end
 
 ---The start of a frame: nothing should be open.
 function M.frameStart()
+    if not auditWhole() then M.gap = true; end
     pcall(check, 'at the start of the frame');
     if M.n > 0 then M.restore(0, 'from the last frame'); end
 end
 
 ---The end of a frame: closes anything still open.
 function M.frameEnd()
+    if not auditWhole() then M.gap = true; end
     pcall(check, 'at the end of the frame');
     if M.n > 0 then M.restore(0, 'at the end of the frame'); end
 end

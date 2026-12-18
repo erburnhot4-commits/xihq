@@ -267,6 +267,10 @@ end
 nativeHiddenRaw = function (focus)
     local S = M.S;
     if not S or not S.enabled then return nil; end
+    -- XI on Anything: with no way to take the pad's buttons from the game, its menus stay drawn (never hidden
+    -- menus that a button still opens)
+    local padMod = package.loaded['modules.pad.init'];
+    if padMod and padMod.cantTake and padMod.cantTake() then return nil; end
     -- the game's Yes / No box, while XIHQ's asks the same (modules/ui/confirm)
     local asking = require('modules.ui.confirm').shown() and { comyn = true } or nil;
     -- the game's line /befriend opens for its request: XIHQ's box asks Send / Cancel (modules/ui/friends)

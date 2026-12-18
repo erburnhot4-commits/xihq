@@ -8,7 +8,7 @@
 
 addon.name    = 'xihq';
 addon.author  = 'NaturalGhast';
-addon.version = '0.9.5.7-android10';   -- fork build: XI on Anything / Android support
+addon.version = '0.9.5.7-android12';   -- fork build: XI on Anything / Android support
 addon.desc    = 'A XIV-style interface for XI: windows, hotbars, mouselook, chat and a HUD you lay out.';
 addon.link    = 'https://github.com/NaturalGhast/xihq';
 
@@ -47,8 +47,10 @@ failsafe.markOf = function () return beat.frameMark; end
 local memwatch = require('lib.memwatch');
 memwatch.sys.log = function (fmt, ...) require('lib.safemode').log(fmt, ...); end
 failsafe.mem = memwatch;
+if require('lib.platform').xiAnything then failsafe.heapDepth = 2; end   -- (see lib/failsafe M.pcall)
 -- /xihq perf: each part's milliseconds a frame (lib/perf), timed in failsafe's pcall while it runs
 local perf = require('lib.perf');
+local fps = require('lib.fps');   -- the frame rate and XIHQ's own part of a frame (/xihq fps)
 perf.where = failsafe.where;
 perf.sys.log = function (line) require('lib.debug').always('%s', line); end
 failsafe.perf = perf;
@@ -246,6 +248,7 @@ do
 end
 
 local xui = { settings = settings.load(defaults) };
+xui.leanTicks = require('lib.platform').xiAnything == true;   -- (housekeeping ticks every 4th frame: see present)
 pcall(rename.renameKeys, xui.settings);
 pcall(require('modules.ui.confirmask').migrate, xui.settings);   -- (saved with the rest at load)
 pcall(require('modules.targeting.init').migrate, xui.settings);   -- Tab cycles targets off: the game's targeting
@@ -968,6 +971,13 @@ ashita.events.register('xinput_state', 'xihq_xinput_state', function (e)
     if not okP and not xui.padWarned then xui.padWarned = true; debug.log('pad: %s', tostring(errP)); end
     if not ok then error(err, 0); end
 end);
+-- XI on Anything: the game's own XInput reads, one button at a time; a button blocked here stays up for the game
+-- (its xinput_state has no state_modified to mask in). Blocked as dinput_button's are.
+pcall(ashita.events.register, 'xinput_button', 'xihq_xinput_button', function (e)
+    local okP, take = pcall(pad.xinput_button, e);
+    if okP and take then e.blocked = true; end
+    if not okP and not xui.padBtnWarned then xui.padBtnWarned = true; debug.log('pad: xinput_button: %s', tostring(take)); end
+end);
 ashita.events.register('dinput_button', 'xihq_dinput_button', function (e)
     local ok, err = true, nil;
     if not pad.vcursor.on then ok, err = pcall(camera.dinput_button, e); end
@@ -1037,6 +1047,7 @@ end
 local function present()
     local okChat, drew = true, false;   -- XIHQ's chat and windows drew this frame (lib/failsafe)
     beat.tick();
+    gamestate.newFrame();   -- (XI on Anything: the game's state read once a frame, lib/gamestate)
     pcall(keys.imguiTick);   -- ImGui's keyboard back after a Ctrl+Tab kept from its window switcher
     beat.mark('present');
     pcall(safemode.frame, gamestate.loggedIn());   -- the load settles after a while in the world
@@ -1113,41 +1124,46 @@ local function present()
     if not hideall.hidden and not capturing then fade.run(strength, config.draw, scale); end
     -- a click on a window mustn't take held keys (W) from the game: only typing does
     pcall(require('lib.keypass').afterDraw);
-    -- other add-ons that clash: a look every few seconds, and the prompt about them
-    pcall(require('modules.others').tick);
-    pcall(require('modules.ui.windows.others').sync);
-    -- another server: the first time, the prompt about movement and camera modes (modules/unsupported)
-    local prompts = require('modules.ui.prompts');   -- (the load's prompts one at a time: clash, controls, welcome)
-    pcall(prompts.tick);   -- settled in the world (none asks or shows before)
-    pcall(gate.tick, prompts.ready('unsupported'));
-    pcall(require('modules.ui.windows.unsupported').sync);
-    -- the first load: XIV's look to import and a theme (modules/ui/welcome), after those
-    pcall(require('modules.ui.welcome').tick, prompts.ready('welcome'));
-    pcall(require('modules.ui.windows.welcome').sync);
-    -- an older XIV look imported again, settled in the world with no prompt up
-    pcall(require('modules.ui.autoimport').tick, prompts.settled == true and prompts.current() == nil);
-    pcall(require('modules.ui.bindask').tick, prompts.ready('binds'));   -- Ashita binds on XIHQ's keys, at load
-    pcall(require('modules.ui.windows.bindask').sync);
-    pcall(require('modules.ui.confirmask').tick, prompts.ready('confirm'));
-    pcall(require('modules.ui.windows.confirmask').sync);
-    pcall(require('modules.ui.xiuiimport').tick, prompts.ready('xiui'));
-    pcall(require('modules.ui.windows.xiuiimport').sync);
-    pcall(require('modules.pad.padask').tick, prompts.ready('pad'));   -- "Gamepad detected", once
-    pcall(require('modules.ui.windows.padask').sync);
-    pcall(require('modules.ui.tabask').tick, prompts.ready('tab'));   -- "Tab targeting", once a character
-    pcall(require('modules.ui.windows.tabask').sync);
-    pcall(require('modules.ui.rclickask').tick, prompts.ready('rclick'));   -- "Right-click", once a character
-    pcall(require('modules.ui.windows.rclickask').sync);
-    pcall(require('modules.ui.menugap').askTick, prompts.ready('menugap'));   -- uncovered-menu reports, asked once
-    pcall(require('modules.ui.windows.menugapask').sync);
-    pcall(require('modules.ui.menugap').tick);   -- a game menu XIHQ doesn't cover: the hint (and a report)
-    pcall(require('modules.ui.windows.menureport').sync);
-    pcall(require('modules.ui.windows.menuqueue').sync);
-    pcall(targeting.tickDoor);   -- a Mog House's door: the game's Tab until it has it
-    pcall(require('lib.update').tick);   -- the update check and install, run by a program of its own
-    pcall(require('lib.wiki').tick);     -- a wiki page check running
-    pcall(require('lib.offthread').tick);   -- browser links opened on a thread of their own: their answers
-    pcall(require('lib.shot').tick);        -- /xihq shot: a PNG saved
+    -- One-time prompts, their windows and the housekeeping (updates, wiki, shots, other add-ons): nothing in them
+    -- is felt a frame late, and together they were 40 calls a frame. XI on Anything: every 4th frame.
+    xui.housekeep = (xui.housekeep or 0) + 1;
+    if not xui.leanTicks or xui.housekeep % 4 == 0 then
+        -- other add-ons that clash: a look every few seconds, and the prompt about them
+        pcall(require('modules.others').tick);
+        pcall(require('modules.ui.windows.others').sync);
+        -- another server: the first time, the prompt about movement and camera modes (modules/unsupported)
+        local prompts = require('modules.ui.prompts');   -- (the load's prompts one at a time: clash, controls, welcome)
+        pcall(prompts.tick);   -- settled in the world (none asks or shows before)
+        pcall(gate.tick, prompts.ready('unsupported'));
+        pcall(require('modules.ui.windows.unsupported').sync);
+        -- the first load: XIV's look to import and a theme (modules/ui/welcome), after those
+        pcall(require('modules.ui.welcome').tick, prompts.ready('welcome'));
+        pcall(require('modules.ui.windows.welcome').sync);
+        -- an older XIV look imported again, settled in the world with no prompt up
+        pcall(require('modules.ui.autoimport').tick, prompts.settled == true and prompts.current() == nil);
+        pcall(require('modules.ui.bindask').tick, prompts.ready('binds'));   -- Ashita binds on XIHQ's keys, at load
+        pcall(require('modules.ui.windows.bindask').sync);
+        pcall(require('modules.ui.confirmask').tick, prompts.ready('confirm'));
+        pcall(require('modules.ui.windows.confirmask').sync);
+        pcall(require('modules.ui.xiuiimport').tick, prompts.ready('xiui'));
+        pcall(require('modules.ui.windows.xiuiimport').sync);
+        pcall(require('modules.pad.padask').tick, prompts.ready('pad'));   -- "Gamepad detected", once
+        pcall(require('modules.ui.windows.padask').sync);
+        pcall(require('modules.ui.tabask').tick, prompts.ready('tab'));   -- "Tab targeting", once a character
+        pcall(require('modules.ui.windows.tabask').sync);
+        pcall(require('modules.ui.rclickask').tick, prompts.ready('rclick'));   -- "Right-click", once a character
+        pcall(require('modules.ui.windows.rclickask').sync);
+        pcall(require('modules.ui.menugap').askTick, prompts.ready('menugap'));   -- uncovered-menu reports, asked once
+        pcall(require('modules.ui.windows.menugapask').sync);
+        pcall(require('modules.ui.menugap').tick);   -- a game menu XIHQ doesn't cover: the hint (and a report)
+        pcall(require('modules.ui.windows.menureport').sync);
+        pcall(require('modules.ui.windows.menuqueue').sync);
+        pcall(targeting.tickDoor);   -- a Mog House's door: the game's Tab until it has it
+        pcall(require('lib.update').tick);   -- the update check and install, run by a program of its own
+        pcall(require('lib.wiki').tick);     -- a wiki page check running
+        pcall(require('lib.offthread').tick);   -- browser links opened on a thread of their own: their answers
+        pcall(require('lib.shot').tick);        -- /xihq shot: a PNG saved
+    end
     -- the game's Screen Edge Panning kept off while XIHQ is on (modules/camera/native)
     if rawget(xui.settings, 'classic') ~= true and gamestate.loggedIn() then
         local okE, turned = pcall(require('modules.camera.native').tick, xui.settings.camera);
@@ -1188,6 +1204,7 @@ end
 local drawthread = require('lib.drawthread');
 ashita.events.register('d3d_present', 'xihq_present', function ()
     drawthread.mark();   -- the thread the game draws on (code patches are only rewritten there)
+    fps.begin();
     if perf.on then perf.frameStart(); end
     do   -- the scene DLL's depth target let go while the device is lost, so the game can reset it (review H5)
         local sc = package.loaded['lib.scene'];
@@ -1207,6 +1224,7 @@ ashita.events.register('d3d_present', 'xihq_present', function ()
     pcall(targeting.frameEnd);
     if not ok then presentFailed(err); end
     if perf.on then perf.frameEnd(); end   -- (not tracked: it isn't a part)
+    fps.finish();
 end);
 
 local function help()
@@ -1237,6 +1255,8 @@ local function help()
     say('/xihq win character|inventory|actions|system|party|target|parameters|hotbar1|hotbar2|menubar - show or hide one.');
     say('/xihq shot - a screenshot with XIHQ\'s windows, to Ashita\\screenshots.');
     say('/xihq debug - log to Ashita\\logs\\xihq-debug.log.');
+    say('/xihq fps [seconds] - the frame rate and what XIHQ itself costs a frame.');
+    say('/xihq jit [on|off] - LuaJIT\'s compiler: its state, or turned on / off to compare.');
     say('/xihq perf [seconds|stop] - what XIHQ costs a frame, in milliseconds.');
     say('/xihq safe on|off - XIHQ doesn\'t run from the next load (or hold Shift as it loads).');
     say('/xihq patches on|off - changes to the game\'s code (from the next load).');
@@ -1372,15 +1392,13 @@ ashita.events.register('command', 'xihq_command', function (e)
             table.sort(names);
             say('diag: nativeHidden asks: ' .. table.concat(names, ','));
         end
+        say('diag: ' .. fps.line(3));
+        say('diag: ' .. fps.jitLine());
+        local okPad, padLine = pcall(function () return require('modules.pad.init').diag(); end);
+        say('diag: ' .. (okPad and padLine or ('pad error: ' .. tostring(padLine))));
         local fs = require('lib.failsafe');
         say(('diag: failsafe gate %s good %d tripped %s partsOff %d drawing %s'):format(
             tostring(fs.gate), fs.good, tostring(fs.tripped), fs.offN, tostring(fs.drawing())));
-        local okP, pad = pcall(require, 'modules.pad.init');
-        if okP and pad then
-            say(('diag: pad active %s seenVia %s enabled %s inputMode %s'):format(
-                tostring(pad.active and pad.active()), tostring(pad.seenVia),
-                tostring(pad.S and rawget(pad.S, 'enabled')), tostring(pad.inputMode and pad.inputMode())));
-        end
     elseif args[2]:any('patches') then
         local v = (args[3] or ''):lower();
         if v ~= 'on' and v ~= 'off' then
@@ -1669,6 +1687,13 @@ ashita.events.register('command', 'xihq_command', function (e)
         say(line);
     elseif args[2]:any('mem') then
         for _, line in ipairs(memwatch.report()) do say(line); end
+    elseif args[2]:any('fps') then
+        -- /xihq fps [seconds]: the frame rate and XIHQ's own milliseconds a frame, over the last few seconds
+        say(fps.line(tonumber(args[3] or '') or 3));
+    elseif args[2]:any('jit') then
+        -- /xihq jit [on|off]: LuaJIT's compiler (what it is now, or turned on / off to compare)
+        local v = (args[3] or ''):lower();
+        say(fps.jit(v == 'on' and true or (v == 'off' and false or nil)));
     elseif args[2]:any('perf') then
         -- /xihq perf [seconds|stop]: each part's milliseconds a frame (lib/perf)
         perf.sys.say = say;

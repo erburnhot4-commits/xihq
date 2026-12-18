@@ -472,16 +472,18 @@ function M.compass(off)
 end
 
 ---The game's open menus, bottom first: { entry = the menu (as gamestate.menuObject gives it), name }.
-local menusCache, menusCacheAt = nil, 0;
+-- (XI on Anything: walked once a frame, then handed on; shop, moogle, talk, the auction menu and the targeting all
+-- ask for it each frame, ~40 guest-memory reads and ~30 strings a time. What they get is only read.)
+local menusRaw;
+local menusCache, menusFrame;
 function M.menus()
-    if platform.xiAnything and menusCache and os.clock() - menusCacheAt < 0.016 then
-        return menusCache;
-    end
-    local out = M.menusRaw();
-    if platform.xiAnything then menusCache, menusCacheAt = out, os.clock(); end
-    return out;
+    if not platform.xiAnything then return menusRaw(); end
+    local f = require('lib.gamestate').frameNo;
+    if menusCache and menusFrame == f then return menusCache; end
+    menusCache, menusFrame = menusRaw(), f;
+    return menusCache;
 end
-function M.menusRaw()
+menusRaw = function ()
     if M.mgr == nil then
         local ok, f = pcall(M.find, M.SIG_MENUS);
         M.mgr = (ok and f and f ~= 0) and M.read32(f + 3) or 0;

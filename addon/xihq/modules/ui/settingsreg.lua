@@ -440,7 +440,7 @@ add{ page = 'chat.text', group = 'Text', kind = 'choice', key = 'chat.ts_format'
      end };
 add{ page = 'chat.text', group = 'Text', kind = 'toggle', key = 'chat.shadow', label = 'Text shadow', default = true,
      cmd = '/xihq chat shadow glyph|band|none' };
-add{ page = 'chat.text', group = 'Text', kind = 'choice', key = 'chat.shadow_style', label = 'Shadow style', default = require('lib.platform').xiAnything and 'band' or 'glyph',
+add{ page = 'chat.text', group = 'Text', kind = 'choice', key = 'chat.shadow_style', label = 'Shadow style', default = 'glyph',
      depends = 'chat.shadow', cmd = '/xihq chat shadow glyph|band|none',
      options = { { 'glyph', 'Under each letter' }, { 'band', 'A soft bar behind each line' } } };
 add{ page = 'chat.text', group = 'Text', kind = 'toggle', key = 'chat.xiv_font', label = "XIV's typeface",

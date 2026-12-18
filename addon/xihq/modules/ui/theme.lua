@@ -88,6 +88,7 @@ local baseTheme = 'dark'; -- the theme in xiv\tex
 local userDir;            -- your theme's folder of pictures (nil: none)
 local userPics = {};      -- texture -> { path, canvas w, canvas h } or false
 local winPal, hudPal;     -- the chosen theme's colours for windows and for the HUD
+local appliedPal;         -- the one of them M.C holds now (forHud)
 
 ---Whether the chosen theme's textures are there (else it is drawn in its colours).
 local function themeHere() return M.themeId == baseTheme or themeTex[M.themeId] ~= nil; end
@@ -167,17 +168,18 @@ function M.setTheme(id, user, win, hud)
     local dir = user and (AshitaCore:GetInstallPath() .. 'config\\addons\\xihq\\themes\\' .. user .. '\\') or nil;
     if dir ~= userDir then userDir, userPics = dir, {}; end
     winPal, hudPal = win, hud;
-    hudApplied = win;
     setColours(win);
+    appliedPal = win;
     setReady();
 end
 
 ---Windows in the theme's colours, or (on) the HUD's: drawn over the world, its text stays readable on any theme.
-local hudApplied;
+-- (the palette M.C holds now: wm asked for the HUD's and then the windows' around every element it drew, and each
+-- ask copied 25 colours four times over, some 2,400 writes a frame, for a theme whose two are the same table)
 function M.forHud(on)
     local pal = on and hudPal or winPal;
-    if pal == hudApplied then return; end   -- lite: wm switches per element; only on change
-    hudApplied = pal;
+    if pal == appliedPal then return; end
+    appliedPal = pal;
     setColours(pal);
 end
 
@@ -232,6 +234,7 @@ function M.frame()
     local a = ok and type(st) ~= 'boolean' and st and tonumber(st.Alpha) or 1;
     alphaBase, alphaNow = a, a;
     for i = #alphas, 1, -1 do alphas[i] = nil; end
+    appliedPal = nil;   -- (a palette changed in place is picked up from the next frame)
 end
 ---ImGui's style alpha set to a (as PushStyleVar(Alpha) does: set, not multiplied) until M.popAlpha.
 function M.pushAlpha(a)

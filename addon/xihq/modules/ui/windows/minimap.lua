@@ -314,8 +314,9 @@ function M.sunAt(h, mi)
 end
 
 ---Everything around worth a dot, read again ten times a second (shared with the area map).
+local SCAN_EVERY = require('lib.platform').xiAnything and 0.25 or 0.1;   -- (the phone: a walk of 2,304 entity slots, 4 times a second)
 function M.dots(t)
-    if t - L.scanAt > (require('lib.platform').xiAnything and 0.2 or 0.1) then
+    if t - L.scanAt > 0.1 then
         L.scanAt = t;
         local ok, dots = pcall(M.scan);
         if ok then L.dots = dots; end
