@@ -335,7 +335,9 @@ local function hideByLayer(menus)
             local okC, c = pcall(M.read8, e + M.CLOSING);
             local okD, d = pcall(M.read8, e + M.CLOSED);
             closing = (okC and c ~= 0) or (okD and d ~= 0);
-            if not want[e] or closing then
+            -- menus == nil is an additive call (palettes/beat): it must not restore menus hide()
+            -- asked for, or every frame ends with everything shown again.
+            if (menus ~= nil and not want[e]) or closing then
                 layerRestore(e);
                 -- A menu let go to close must stay drawn until it is gone: re-hiding it next frame
                 -- while it still asks to close flip-flops its layer every frame and the game
