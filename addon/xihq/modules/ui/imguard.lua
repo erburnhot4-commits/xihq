@@ -75,9 +75,13 @@ function M.mend(why)
 end
 
 -- whether the stack is as its count says (1..n all there, nothing past n)
+local xiHost = require('lib.platform').xiAnything;
 local function whole()
     local n = M.n;
     if type(n) ~= 'number' or type(M.stack) ~= 'table' then return false; end
+    -- On XI on Anything this ran per wrapped Push/Pop/Begin/End (500-1500x/frame) scanning the
+    -- whole stack: O(1) there, the full scan only when a gap was actually seen (at() sets M.gap).
+    if xiHost and not M.gap then return M.stack[n + 1] == nil; end
     for i = 1, n do if type(M.stack[i]) ~= 'table' then return false; end end
     return M.stack[n + 1] == nil;
 end
