@@ -116,4 +116,58 @@ function M.copy(from, to)
     return C.xihq_wfs_CopyFileW(M.wide(win(from)), M.wide(win(to)), 1) ~= 0;
 end
 
+-- XI on Anything: no kernel32 wide calls there. The host maps Windows paths for plain io and
+-- ashita.fs, so the same answers come from those.
+if require('lib.platform').xiAnything then
+    local function slashes(path) return (tostring(path):gsub('\\', '/')); end
+    M.list = function (dir)
+        local ok, names = pcall(ashita.fs.get_directory, slashes(dir), '*', false);
+        if not ok or type(names) ~= 'table' then return nil; end
+        local out = { dirs = {}, files = {} };
+        for _, name in ipairs(names) do
+            if name ~= '.' and name ~= '..' then
+                local kind = ashita.fs.is_directory and ashita.fs.is_directory(slashes(dir) .. '/' .. name)
+                    or (ashita.fs.exists(slashes(dir) .. '/' .. name .. '/') and 'dir');
+                if kind == true or kind == 'dir' then out.dirs[#out.dirs + 1] = name;
+                else out.files[#out.files + 1] = name; end
+            end
+        end
+        return out;
+    end;
+    M.kind = function (path)
+        if ashita.fs.is_directory and ashita.fs.is_directory(slashes(path)) then return 'dir'; end
+        if ashita.fs.exists(slashes(path)) then return 'file'; end
+        return nil;
+    end;
+    M.mkdir = function (path)
+        local p = slashes(path):gsub('/+$', '');
+        local cur = '';
+        for part in p:gmatch('[^/]+') do
+            cur = cur == '' and part or (cur .. '/' .. part);
+            if not ashita.fs.exists(cur) then pcall(ashita.fs.create_directory, cur); end
+        end
+        return M.kind(p) == 'dir';
+    end;
+    M.read = function (path, max)
+        local f = io.open(slashes(path), 'rb');
+        if not f then return nil; end
+        local size = f:seek('end');
+        if not size or size <= 0 or size > (max or 0x4000000) then f:close(); return nil; end
+        f:seek('set', 0);
+        local data = f:read('*a');
+        f:close();
+        return data;
+    end;
+    M.copy = function (from, to)
+        if ashita.fs.exists(slashes(to)) then return false; end
+        local data = M.read(from);
+        if not data then return false; end
+        local f = io.open(slashes(to), 'wb');
+        if not f then return false; end
+        f:write(data);
+        f:close();
+        return true;
+    end;
+end
+
 return M;

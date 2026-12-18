@@ -8,7 +8,7 @@
 
 addon.name    = 'xihq';
 addon.author  = 'NaturalGhast';
-addon.version = '0.9.5.7-android4';   -- fork build: XI on Anything / Android support
+addon.version = '0.9.5.7-android5';   -- fork build: XI on Anything / Android support
 addon.desc    = 'A XIV-style interface for XI: windows, hotbars, mouselook, chat and a HUD you lay out.';
 addon.link    = 'https://github.com/NaturalGhast/xihq';
 
@@ -1363,6 +1363,15 @@ ashita.events.register('command', 'xihq_command', function (e)
     elseif args[2]:any('diag') then
         local ok, line = pcall(function () return require('lib.nativehide').diag(); end);
         say('diag: ' .. (ok and line or tostring(line)));
+        local okH, hidden = pcall(function () return ui.nativeHidden(); end);
+        if not okH then say('diag: nativeHidden error: ' .. tostring(hidden));
+        elseif type(hidden) ~= 'table' then say('diag: nativeHidden: ' .. tostring(hidden));
+        else
+            local names = {};
+            for n in pairs(hidden) do names[#names + 1] = n; end
+            table.sort(names);
+            say('diag: nativeHidden asks: ' .. table.concat(names, ','));
+        end
     elseif args[2]:any('patches') then
         local v = (args[3] or ''):lower();
         if v ~= 'on' and v ~= 'off' then

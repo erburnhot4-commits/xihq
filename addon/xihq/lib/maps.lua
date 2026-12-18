@@ -118,6 +118,7 @@ function M.free(d)
 end
 ---A file's bytes in C's heap (a blob), or nil (none, or no kernel32: read it as a string).
 M.readBlob = function (path)
+    if require('lib.platform').xiAnything then return nil; end   -- no CreateFileA there: the string read does it
     local size = M.fileSize(path);
     if not okFfi or not size or size <= 0 then return nil; end
     local okH, h = pcall(ffi.C.xihq_mp_CreateFileA, path, 0x80000000, 3, nil, 3, 0x80, nil);   -- read, shared, existing
