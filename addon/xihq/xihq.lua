@@ -8,7 +8,7 @@
 
 addon.name    = 'xihq';
 addon.author  = 'NaturalGhast';
-addon.version = '0.9.5.7-android5';   -- fork build: XI on Anything / Android support
+addon.version = '0.9.5.7-android6';   -- fork build: XI on Anything / Android support
 addon.desc    = 'A XIV-style interface for XI: windows, hotbars, mouselook, chat and a HUD you lay out.';
 addon.link    = 'https://github.com/NaturalGhast/xihq';
 
@@ -1372,6 +1372,9 @@ ashita.events.register('command', 'xihq_command', function (e)
             table.sort(names);
             say('diag: nativeHidden asks: ' .. table.concat(names, ','));
         end
+        local fs = require('lib.failsafe');
+        say(('diag: failsafe gate %s good %d tripped %s partsOff %d drawing %s'):format(
+            tostring(fs.gate), fs.good, tostring(fs.tripped), fs.offN, tostring(fs.drawing())));
     elseif args[2]:any('patches') then
         local v = (args[3] or ''):lower();
         if v ~= 'on' and v ~= 'off' then
