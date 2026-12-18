@@ -303,7 +303,9 @@ local function layerHide(entry)
 end
 
 ---The menus to keep undrawn now (entries), by layer. Menus let go, or closing, get their layer back.
+M.perf = { calls = 0, ms = 0, want = 0, layered = 0, layers = '' };
 local function hideByLayer(menus)
+    local t0 = os.clock();
     local want = {};
     for _, e in ipairs(menus or {}) do if e and e ~= 0 then want[e] = true; end end
     -- Walking the game's menu list is the expensive part on this host, and hide/palettes/beat all
@@ -348,6 +350,32 @@ local function hideByLayer(menus)
     for e in pairs(want) do
         if not (M.released and M.released[e]) then layerHide(e); end
     end
+    local nw, nl = 0, 0;
+    for _ in pairs(want) do nw = nw + 1; end
+    for _ in pairs(M.layered or {}) do nl = nl + 1; end
+    M.perf.calls = M.perf.calls + 1;
+    M.perf.ms = M.perf.ms + (os.clock() - t0) * 1000;
+    M.perf.want, M.perf.layered = nw, nl;
+end
+
+---One line for /xihq diag on XI on Anything: is the menu list found, what is asked hidden, what
+---layer values those entries carry, and what hiding costs per second.
+function M.diag()
+    local ok, open = pcall(M.menus);
+    local names, layers = {}, {};
+    if ok then
+        for _, m in ipairs(open) do
+            names[#names + 1] = m.name;
+            local okL, l = pcall(M.read8, m.entry + M.LAYER);
+            layers[#layers + 1] = m.name .. '=' .. tostring(okL and l or '?');
+        end
+    end
+    local p = M.perf;
+    local line = ('menus %s (%d open: %s) | want %d layered %d | layers %s | hide %.0fms over %d calls')
+        :format(M.mgr and M.mgr ~= 0 and 'found' or 'NOT FOUND', ok and #open or -1,
+            table.concat(names, ','), p.want, p.layered, table.concat(layers, ' '), p.ms, p.calls);
+    M.perf = { calls = 0, ms = 0, want = p.want, layered = p.layered, layers = '' };
+    return line;
 end
 
 local function liftLayers()

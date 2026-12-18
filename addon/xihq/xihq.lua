@@ -8,7 +8,7 @@
 
 addon.name    = 'xihq';
 addon.author  = 'NaturalGhast';
-addon.version = '0.9.5.7-android3';   -- fork build: XI on Anything / Android support
+addon.version = '0.9.5.7-android4';   -- fork build: XI on Anything / Android support
 addon.desc    = 'A XIV-style interface for XI: windows, hotbars, mouselook, chat and a HUD you lay out.';
 addon.link    = 'https://github.com/NaturalGhast/xihq';
 
@@ -1360,6 +1360,9 @@ ashita.events.register('command', 'xihq_command', function (e)
         if v ~= 'on' and v ~= 'off' then say('Usage: /xihq safe on|off'); return; end
         safemode.setSafe(v == 'on');
         say(v == 'on' and 'Safe mode on from the next load: XIHQ won\'t run. /xihq safe off to undo.' or 'Safe mode off.');
+    elseif args[2]:any('diag') then
+        local ok, line = pcall(function () return require('lib.nativehide').diag(); end);
+        say('diag: ' .. (ok and line or tostring(line)));
     elseif args[2]:any('patches') then
         local v = (args[3] or ''):lower();
         if v ~= 'on' and v ~= 'off' then
