@@ -84,7 +84,7 @@ function M.pcall(f, ...)
         if okE then return timed(d, f, perf, M.mem, t0, k0, raw(f, ...)); end
     end
     local mem = M.mem;
-    if mem then
+    if mem and not (require('lib.platform').xiAnything and d > 1) then
         return measured(d, f, mem, heap(mem), raw(f, ...));
     end
     return popped(d, raw(f, ...));

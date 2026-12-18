@@ -8,7 +8,7 @@
 
 addon.name    = 'xihq';
 addon.author  = 'NaturalGhast';
-addon.version = '0.9.5.7-android9';   -- fork build: XI on Anything / Android support
+addon.version = '0.9.5.7-android10';   -- fork build: XI on Anything / Android support
 addon.desc    = 'A XIV-style interface for XI: windows, hotbars, mouselook, chat and a HUD you lay out.';
 addon.link    = 'https://github.com/NaturalGhast/xihq';
 

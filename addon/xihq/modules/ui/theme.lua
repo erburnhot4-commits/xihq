@@ -167,13 +167,18 @@ function M.setTheme(id, user, win, hud)
     local dir = user and (AshitaCore:GetInstallPath() .. 'config\\addons\\xihq\\themes\\' .. user .. '\\') or nil;
     if dir ~= userDir then userDir, userPics = dir, {}; end
     winPal, hudPal = win, hud;
+    hudApplied = win;
     setColours(win);
     setReady();
 end
 
 ---Windows in the theme's colours, or (on) the HUD's: drawn over the world, its text stays readable on any theme.
+local hudApplied;
 function M.forHud(on)
-    setColours(on and hudPal or winPal);
+    local pal = on and hudPal or winPal;
+    if pal == hudApplied then return; end   -- lite: wm switches per element; only on change
+    hudApplied = pal;
+    setColours(pal);
 end
 
 -- A PNG's size, from its header.

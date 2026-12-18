@@ -472,7 +472,16 @@ function M.compass(off)
 end
 
 ---The game's open menus, bottom first: { entry = the menu (as gamestate.menuObject gives it), name }.
+local menusCache, menusCacheAt = nil, 0;
 function M.menus()
+    if platform.xiAnything and menusCache and os.clock() - menusCacheAt < 0.016 then
+        return menusCache;
+    end
+    local out = M.menusRaw();
+    if platform.xiAnything then menusCache, menusCacheAt = out, os.clock(); end
+    return out;
+end
+function M.menusRaw()
     if M.mgr == nil then
         local ok, f = pcall(M.find, M.SIG_MENUS);
         M.mgr = (ok and f and f ~= 0) and M.read32(f + 3) or 0;
