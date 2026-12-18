@@ -252,7 +252,19 @@ M.MENU_HELP = { titlewin = true, helpwind = true };
 ---or with "Show the game's own HUD" on (native_hud). In events (cutscenes too) they stay hidden while XIHQ's
 ---windows step aside.
 ---focus: the game's menu with the focus (gamestate.menu() when not given).
+local nativeHiddenCache, nativeHiddenAt;
+local nativeHiddenRaw;
 function M.nativeHidden(focus)
+    if require('lib.platform').xiAnything and focus == nil then
+        local now = os.clock();
+        if nativeHiddenCache and now - nativeHiddenAt < 0.2 then return nativeHiddenCache; end
+        nativeHiddenCache = nativeHiddenRaw();
+        nativeHiddenAt = now;
+        return nativeHiddenCache;
+    end
+    return nativeHiddenRaw(focus);
+end
+nativeHiddenRaw = function (focus)
     local S = M.S;
     if not S or not S.enabled then return nil; end
     -- the game's Yes / No box, while XIHQ's asks the same (modules/ui/confirm)

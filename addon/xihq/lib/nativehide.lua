@@ -355,7 +355,7 @@ local function hideByLayer(menus)
     for _ in pairs(M.layered or {}) do nl = nl + 1; end
     M.perf.calls = M.perf.calls + 1;
     M.perf.ms = M.perf.ms + (os.clock() - t0) * 1000;
-    M.perf.want, M.perf.layered = nw, nl;
+    M.perf.want = math.max(M.perf.want, nw); M.perf.layered = nl;
 end
 
 ---One line for /xihq diag on XI on Anything: is the menu list found, what is asked hidden, what
@@ -530,7 +530,13 @@ end
 function M.palettes(on)
     M.palettesOn = on == true;
     if platform.xiAnything then
-        if M.palettesOn and M.drawing() then hideByLayer(nil); else liftLayers(); end
+        if M.palettesOn and M.drawing() then hideByLayer(nil);
+        else
+            -- Only the palettes come back: lifting every layer here undid hide()'s work the same
+            -- frame (talk calls hide then palettes each frame), so nothing stayed hidden.
+            for e in pairs(M.paletteEntries or {}) do layerRestore(e); end
+            M.paletteEntries = {};
+        end
         return;
     end
     local d = M.draw;
