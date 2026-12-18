@@ -29,6 +29,7 @@ local trail     = require('modules.camera.trail');
 local reach     = require('modules.camera.reach');
 local place     = require('modules.camera.place');
 local hold      = require('lib.facinghold');
+local platform  = require('lib.platform');
 
 pcall(ffi.cdef, [[
 typedef struct { long x; long y; } xihq_point;
@@ -396,9 +397,13 @@ M.sys = {
         local w, h = tonumber(r.right - r.left), tonumber(r.bottom - r.top);
         return tonumber(r.left) + math.floor(w / 2), tonumber(r.top) + math.floor(h / 2), math.floor(math.min(w, h) / 4);
     end,
-    showCursor = function (show) return ffi.C.ShowCursor(show and 1 or 0); end,
+    showCursor = function (show)
+        if platform.xiAnything then return show and 0 or -1; end   -- no ShowCursor there; the host's pointer stays
+        return ffi.C.ShowCursor(show and 1 or 0);
+    end,
     -- A left click sent to the game window at client point x, y (a press XIHQ held back, given back).
     postClick = function (x, y)
+        if platform.xiAnything then return; end   -- no PostMessageA there: a held-back press is dropped
         local hwnd = ffi.cast('void*', AshitaCore:GetProperties():GetFinalFantasyHwnd());
         local lp = bit.bor(bit.lshift(bit.band(y, 0xFFFF), 16), bit.band(x, 0xFFFF));
         ffi.C.PostMessageA(hwnd, 0x201, 1, lp);

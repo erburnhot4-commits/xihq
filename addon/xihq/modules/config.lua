@@ -7,6 +7,7 @@ local imgui    = require('imgui');
 local channels = require('modules.chat.channels');
 local keys     = require('modules.keys.init');
 local dik      = require('modules.keys.dik');
+local platform = require('lib.platform');
 
 local M = { open = { false } };
 local X, save, chatmod;
@@ -47,7 +48,19 @@ end
 
 function M.toggle()
     if framed() then
-        if M.ui.wm.isOpen('xihqconfig') then M.ui.wm.close('xihqconfig'); else M.show(); end
+        local wm = M.ui.wm;
+        -- Open in the saved state but not drawn lately (it failed to draw, or a past session left it
+        -- open): /xihq means "show me the settings", not "close the invisible window".
+        local drawnAt = wm.lastDrawn and wm.lastDrawn['xihqconfig'];
+        local stale = wm.isOpen('xihqconfig') and (drawnAt == nil or (wm.frames or 0) - drawnAt > 120);
+        if wm.isOpen('xihqconfig') and not stale then wm.close('xihqconfig'); else M.show(); end
+        if platform.xiAnything then
+            -- One line so a settings window that doesn't appear says why (host, state, screen size).
+            local okIo, io = pcall(function () return imgui.GetIO(); end);
+            local size = okIo and io and io.DisplaySize and ('%dx%d'):format(io.DisplaySize.x, io.DisplaySize.y) or '?';
+            print(('[XIHQ] settings: %s, window %s, screen %s'):format(platform.describe(),
+                wm.isOpen('xihqconfig') and 'open' or 'closed', size));
+        end
         return;
     end
     M.open[1] = not M.open[1];

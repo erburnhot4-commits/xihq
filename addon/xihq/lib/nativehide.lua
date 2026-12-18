@@ -24,6 +24,7 @@
 --]]
 
 local debug = require('lib.debug');
+local platform = require('lib.platform');
 local safemode = require('lib.safemode');
 local okFfi, ffi = pcall(require, 'ffi');
 if okFfi then
@@ -270,10 +271,75 @@ local function setupKeys()
     M.soundAt = at;
 end
 
+
+-- ---------------------------------------------------------------- XI on Anything: hiding by guest data
+-- There the recompiled game runs, not the guest x86 image, so the draw hook above can never run. But
+-- guest data writes do take effect, and a menu's draw layer is data: the game draws layers 0-8 only, so
+-- a menu put on layer 0xFF isn't drawn (the same field modules/ui/ahgame uses for the auction menus).
+-- Its keys, layout and timers keep running, as with the hook. Each menu's layer is put back when it is
+-- let go, starts closing (a menu finishes closing only while drawn), or XIHQ lifts/restores.
+M.LAYER, M.NO_LAYER = 0x60, 0xFF;
+M.CLOSING, M.CLOSED = 0x6E, 0x70;   -- asked to close / closed (modules/ui/ahgame)
+M.layered = nil;                    -- { [entry] = layer it had }
+M.palettesOn = false;
+
+local function layerRestore(entry)
+    local saved = M.layered and M.layered[entry];
+    if saved == nil then return; end
+    M.layered[entry] = nil;
+    pcall(M.write8, entry + M.LAYER, saved);
+end
+
+local function layerHide(entry)
+    if not entry or entry == 0 then return; end
+    M.layered = M.layered or {};
+    if M.layered[entry] ~= nil then return; end
+    local ok, layer = pcall(M.read8, entry + M.LAYER);
+    if not ok or layer == nil or layer > 8 then return; end   -- not a drawn layer: not ours to move
+    M.layered[entry] = layer;
+    pcall(M.write8, entry + M.LAYER, M.NO_LAYER);
+end
+
+---The menus to keep undrawn now (entries), by layer. Menus let go, or closing, get their layer back.
+local function hideByLayer(menus)
+    local want = {};
+    for _, e in ipairs(menus or {}) do if e and e ~= 0 then want[e] = true; end end
+    if M.palettesOn and M.drawing() then
+        local ok, open = pcall(M.menus);
+        if ok then
+            for _, m in ipairs(open) do
+                for _, name in ipairs(M.PALETTE_NAMES) do if m.name == name then want[m.entry] = true; end end
+            end
+        end
+    end
+    if M.layered then
+        for e in pairs(M.layered) do
+            local closing = false;
+            local okC, c = pcall(M.read8, e + M.CLOSING);
+            local okD, d = pcall(M.read8, e + M.CLOSED);
+            closing = (okC and c ~= 0) or (okD and d ~= 0);
+            if not want[e] or closing then layerRestore(e); end
+        end
+    end
+    for e in pairs(want) do layerHide(e); end
+end
+
+local function liftLayers()
+    if not M.layered then return; end
+    for e in pairs(M.layered) do layerRestore(e); end
+end
+
 ---Finds and hooks what it needs, once. False when it can't (then nothing is hidden).
 function M.setup()
     if M.ready ~= nil then return M.ready; end
     M.ready = false;
+    if platform.xiAnything then
+        -- No code hook there (see hideByLayer): menus hide by layer; the arrow, compass and choice
+        -- sounds have no data way and stay as the game draws them, without a mismatch line.
+        M.ready = true;
+        debug.log('nativehide: XI on Anything: menus hidden by draw layer');
+        return M.ready;
+    end
     if not okFfi then return false; end
     if not M.patchesAllowed() then debug.log('nativehide: patches off'); return false; end
     missed = nil;
@@ -291,6 +357,11 @@ end
 ---The menus not to draw (their objects, as gamestate.menuObject gives them); up to M.slots, 0 = none.
 function M.hide(menus)
     if not M.drawing() then menus = nil; end
+    if platform.xiAnything then
+        if (not menus or #menus == 0) and not M.palettesOn and not M.layered then return; end
+        hideByLayer(menus);
+        return;
+    end
     if (not menus or #menus == 0) and not M.ready then return; end   -- nothing to hide: no need to hook
     if not M.setup() or not M.draw then return; end
     for i = 0, M.slots - 1 do
@@ -318,6 +389,7 @@ end
 
 ---Draws the game's line arrow or not.
 function M.arrow(off)
+    if platform.xiAnything then return; end   -- a code patch there: inert, and no data way known
     if off and not M.drawing() then off = false; end
     if not off and not M.ready then pcall(M.leftovers); return; end
     if not M.setup() or not M.arrowAt then return; end
@@ -331,6 +403,7 @@ end
 
 ---Draws the game's compass (and its clock and grid line) or not.
 function M.compass(off)
+    if platform.xiAnything then return; end   -- as the arrow
     if off and not M.drawing() then off = false; end
     if not off and not M.ready then pcall(M.leftovers); return; end
     if not M.setup() or not M.compassAt then return; end
@@ -390,6 +463,7 @@ function M.mute(entries, listed)
         end
     end
     local off = #entries > 0;
+    if platform.xiAnything then return; end   -- the switches above are data and already done; no code part there
     if not off and not M.ready then return; end
     if not M.setup() or not M.soundAt then return; end
     if M.soundOff == off then return; end
@@ -400,6 +474,11 @@ end
 
 ---The macro palettes skipped by their names (M.stub) while on; off while XIHQ isn't drawing its own.
 function M.palettes(on)
+    M.palettesOn = on == true;
+    if platform.xiAnything then
+        if M.palettesOn and M.drawing() then hideByLayer(nil); else liftLayers(); end
+        return;
+    end
     local d = M.draw;
     if not d or not d.pals then return; end
     local v = (on and M.drawing()) and 1 or 0;
@@ -414,6 +493,10 @@ end
 
 ---Why a menu asked not to be drawn (its entry) is drawn now anyway; nil when it isn't drawn. For the debug log.
 function M.whyDrawn(entry)
+    if platform.xiAnything then
+        if M.layered and M.layered[entry] ~= nil then return nil; end
+        return 'not in the hide list (XI on Anything: hidden by draw layer)';
+    end
     if not M.drawing() then return 'XI:HQ not drawing its own (just loaded, or a frame failed)'; end
     if not M.ready then return 'menu hiding not set up (safe mode, or not found in this game)'; end
     local d = M.draw;
@@ -426,12 +509,17 @@ end
 ---Puts the game's code back as it was.
 ---Each frame XIHQ has drawn its own: the stub may skip menus for a while longer.
 function M.beat()
+    if platform.xiAnything then
+        if M.palettesOn and M.drawing() then pcall(hideByLayer, nil); end
+        return;
+    end
     local d = M.draw;
     if d and d.alive and M.drawing() then d.alive[0] = M.ALIVE; end
 end
 
 ---All of the game's own shown again (the hooks stay, hiding nothing): XIHQ isn't drawing.
 function M.lift()
+    liftLayers();
     local d = M.draw;
     if d then
         for i = 0, M.slots - 1 do if d.list[i] ~= 0 then d.list[i] = 0; end end
@@ -449,6 +537,8 @@ end
 ---a thread inside it, or at the call while its five bytes are rewritten, would crash the game (review H1). The next
 ---load takes it over (SIG_DRAW_HOOKED). The one-byte switches (arrow, compass, sounds) are put back either way.
 function M.restore(full)
+    liftLayers();
+    M.palettesOn = false;
     local d = M.draw;
     if d then
         pcall(function ()

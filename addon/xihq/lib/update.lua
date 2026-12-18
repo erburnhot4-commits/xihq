@@ -20,6 +20,8 @@
 * Ashita\addons\xihq-update (beside the add-on, on the same drive, so the moves are renames).
 --]]
 
+local platform = require('lib.platform');
+
 local M = {
     REPO     = 'NaturalGhast/xihq',
     DAY      = 24 * 60 * 60,
@@ -429,6 +431,12 @@ end
 
 ---Checks GitHub now. manual: says what it found. install: installs what it finds.
 function M.check(manual, install)
+    if platform.xiAnything then
+        -- The updater is a Windows program; there is no HTTPS helper on this host. Say so once when
+        -- asked, and never on the daily check.
+        if manual then M.say('Update: not available on XI on Anything. Install a newer zip by hand.'); end
+        return false;
+    end
     if M.job then if manual then M.say('Update: already ' .. M.doing() .. '.'); end return false; end
     M.checkedThisLoad = true;
     local ok, err = start('check', { M.apiUrl(), wf('releases.json') }, { manual = manual, install = install });

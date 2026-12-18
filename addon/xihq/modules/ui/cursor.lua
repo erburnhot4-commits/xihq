@@ -27,6 +27,7 @@ local imgui = require('imgui');
 local ffi   = require('ffi');
 local bit   = require('bit');
 local debug = require('lib.debug');
+local platform = require('lib.platform');
 
 local M = { kind = nil, idx = nil, hid = false };
 
@@ -229,6 +230,22 @@ M.sys = {
         return AshitaCore:GetInstallPath() .. 'config\\addons\\xihq\\xiv\\cursor\\cursors.lua';
     end,
 };
+
+if platform.xiAnything then
+    -- No Windows cursor there (ShowCursor/GetCursorInfo/... don't exist): the host shows its own
+    -- pointer for touch/mouse, and XIHQ's drawn cursor simply goes over it. Report a shown cursor
+    -- whose count XIHQ can move, so the hide/show dance above settles instead of erroring.
+    local count = 0;
+    M.sys.showing = function () return count >= 0; end;
+    M.sys.shapeless = function () return false; end;
+    M.sys.show = function (on) count = count + (on and 1 or -1); return count; end;
+    M.sys.front = function () return true; end;
+    M.sys.windowThread = function () return true; end;
+    M.sys.restoreOnWindowThread = function () return true; end;
+    M.sys.arrow = function () return nil; end;
+    M.sys.window = function () return nil; end;
+    M.sys.mousePos = function () return nil; end;
+end
 
 -- ---------------------------------------------------------------- Windows' cursor
 

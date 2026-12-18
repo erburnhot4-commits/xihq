@@ -25,6 +25,8 @@
 * The load log: Ashita\logs\xihq.log, each load's steps and what the patches did. Always written, kept short.
 --]]
 
+local platform = require('lib.platform');
+
 local M = {
     SETTLE   = 20,       -- seconds in the world after which a load counts as done
     LOG_MAX  = 256 * 1024,
@@ -81,6 +83,7 @@ M.pid = function ()
     return tonumber(ffi.C.xihq_sm_GetCurrentProcessId());
 end
 M.alive = function (pid)
+    if platform.xiAnything then return false; end   -- no OpenProcess there; a marker is another game's
     local ffi = require('ffi');
     pcall(ffi.cdef, [[
         void* xihq_sm_OpenProcess(uint32_t access, int inherit, uint32_t pid) __asm__("OpenProcess");
@@ -247,12 +250,16 @@ function M.start()
         local okS, held = pcall(M.shiftHeld);
         if okS and held then M.active, M.why = true, 'shift'; end
     end
-    M.patches = not M.exists(noPatchFile());
+    -- On XI on Anything patched code bytes do nothing (the recompiled game runs, not the guest x86
+    -- image) and the Windows APIs the patchers need are absent: no code patches there. Menu hiding
+    -- uses guest data instead (lib/nativehide); the rest of those features stay off, quietly.
+    M.patches = not platform.xiAnything and not M.exists(noPatchFile());
     if M.active then
         M.log('load: safe mode (%s): nothing of XIHQ runs', M.why);
         return M;
     end
-    if not M.patches then M.log('load: no patches (/xihq patches off)'); end
+    M.log('load: host %s', platform.describe());
+    if not M.patches then M.log('load: no code patches (%s)', platform.xiAnything and 'XI on Anything' or '/xihq patches off'); end
     M.step('start');
     return M;
 end

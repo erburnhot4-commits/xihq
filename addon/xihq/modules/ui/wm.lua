@@ -8,6 +8,7 @@ local theme = require('modules.ui.theme');
 local W     = require('modules.ui.widgets');
 local debug = require('lib.debug');
 local guard = require('modules.ui.imguard');
+local platform = require('lib.platform');
 
 local M = { defs = {}, list = {}, stack = {}, S = nil };
 
@@ -1008,13 +1009,21 @@ function M.draw(scale)
             M.hudInfo[def.id] = info;
         end
         if show then
+            M.lastDrawn = M.lastDrawn or {};
+            M.lastDrawn[def.id] = M.frames;
             theme.forHud(def.hud);   -- the HUD keeps readable text on any theme
             local ok, err = pcall(def.hud and drawHud or drawFramed, def, st, sw, sh);
             theme.forHud(false);
             if not ok and def.hud then M.hudInfo[def.id].err = tostring(err); end
             if not ok then
+                -- Once per load on Windows. On XI on Anything a window that never appears must not go
+                -- silent after one line: say it again every few seconds while it keeps failing.
                 M.errors = M.errors or {};
-                if not M.errors[def.id] then M.errors[def.id] = true; print('[XIHQ] window ' .. def.id .. ': ' .. tostring(err)); end
+                local last = M.errors[def.id];
+                if not last or (platform.xiAnything and M.frames - last > 300) then
+                    M.errors[def.id] = M.frames;
+                    print('[XIHQ] window ' .. def.id .. ': ' .. tostring(err));
+                end
             end
         end
       end
