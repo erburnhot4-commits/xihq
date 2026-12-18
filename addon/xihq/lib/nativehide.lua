@@ -282,6 +282,8 @@ M.LAYER, M.NO_LAYER = 0x60, 0xFF;
 M.CLOSING, M.CLOSED = 0x6E, 0x70;   -- asked to close / closed (modules/ui/ahgame)
 M.layered = nil;                    -- { [entry] = layer it had }
 M.palettesOn = false;
+M.released = nil;                   -- entries let go to close: not re-hidden until they leave the list
+M.lastPaletteScan = 0;
 
 local function layerRestore(entry)
     local saved = M.layered and M.layered[entry];
@@ -304,13 +306,26 @@ end
 local function hideByLayer(menus)
     local want = {};
     for _, e in ipairs(menus or {}) do if e and e ~= 0 then want[e] = true; end end
+    -- Walking the game's menu list is the expensive part on this host, and hide/palettes/beat all
+    -- call in every frame: scan for palettes at most ten times a second, remembering what was found.
     if M.palettesOn and M.drawing() then
-        local ok, open = pcall(M.menus);
-        if ok then
-            for _, m in ipairs(open) do
-                for _, name in ipairs(M.PALETTE_NAMES) do if m.name == name then want[m.entry] = true; end end
+        local now = os.clock();
+        if now - M.lastPaletteScan >= 0.1 then
+            M.lastPaletteScan = now;
+            M.paletteEntries = {};
+            local ok, open = pcall(M.menus);
+            if ok then
+                for _, m in ipairs(open) do
+                    for _, name in ipairs(M.PALETTE_NAMES) do
+                        if m.name == name then M.paletteEntries[m.entry] = true; end
+                    end
+                end
             end
         end
+        for e in pairs(M.paletteEntries or {}) do want[e] = true; end
+    end
+    if M.released then
+        for e in pairs(M.released) do if not want[e] then M.released[e] = nil; end end
     end
     if M.layered then
         for e in pairs(M.layered) do
@@ -318,10 +333,21 @@ local function hideByLayer(menus)
             local okC, c = pcall(M.read8, e + M.CLOSING);
             local okD, d = pcall(M.read8, e + M.CLOSED);
             closing = (okC and c ~= 0) or (okD and d ~= 0);
-            if not want[e] or closing then layerRestore(e); end
+            if not want[e] or closing then
+                layerRestore(e);
+                -- A menu let go to close must stay drawn until it is gone: re-hiding it next frame
+                -- while it still asks to close flip-flops its layer every frame and the game
+                -- rebuilds it each time (3 fps on device).
+                if closing and want[e] then
+                    M.released = M.released or {};
+                    M.released[e] = true;
+                end
+            end
         end
     end
-    for e in pairs(want) do layerHide(e); end
+    for e in pairs(want) do
+        if not (M.released and M.released[e]) then layerHide(e); end
+    end
 end
 
 local function liftLayers()
